@@ -1,6 +1,55 @@
 import * as XLSX from 'exceljs';
+import JSZip from 'jszip';
 import { processEmployee } from './processor';
 import type { CensusEmployee } from './processor';
+
+const SPREADSHEETML_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+
+// Some producers write <x:workbook>/<x:sheets> instead of unprefixed tags.
+// exceljs only matches unprefixed names → Cannot read properties of undefined (reading 'sheets').
+function stripSpreadsheetMlPrefix(xml: string): string {
+  const match = xml.match(
+    /xmlns:([A-Za-z_][\w.-]*)\s*=\s*["']http:\/\/schemas\.openxmlformats\.org\/spreadsheetml\/2006\/main["']/,
+  );
+  if (!match) return xml;
+  const prefix = match[1];
+  let out = xml.replace(
+    new RegExp(`xmlns:${prefix}\\s*=\\s*["']${SPREADSHEETML_NS.replace(/[./]/g, '\\$&')}["']`),
+    `xmlns="${SPREADSHEETML_NS}"`,
+  );
+  out = out.replace(new RegExp(`<(/?)${prefix}:`, 'g'), '<$1');
+  return out;
+}
+
+async function normalizeSpreadsheetMlNamespaces(buffer: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(buffer);
+  const names = Object.keys(zip.files);
+  await Promise.all(names.map(async (name) => {
+    const file = zip.files[name];
+    if (!file || file.dir || !name.toLowerCase().endsWith('.xml')) return;
+    const xml = await file.async('string');
+    const normalized = stripSpreadsheetMlPrefix(xml);
+    if (normalized !== xml) zip.file(name, normalized);
+  }));
+  return Buffer.from(await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+}
+
+async function loadWorkbook(buffer: ArrayBuffer): Promise<XLSX.Workbook> {
+  const raw = Buffer.from(new Uint8Array(buffer));
+  const first = new XLSX.Workbook();
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await first.xlsx.load(raw as any);
+    if (first.worksheets.length > 0) return first;
+  } catch {
+    // Retry after stripping prefixed SpreadsheetML tags.
+  }
+  const normalized = await normalizeSpreadsheetMlNamespaces(raw);
+  const retry = new XLSX.Workbook();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await retry.xlsx.load(normalized as any);
+  return retry;
+}
 
 // Exact-match aliases (after normalization: lowercase, _ and - → space, parens stripped)
 const HEADER_MAP: Record<string, keyof CensusEmployee> = {
@@ -10,8 +59,10 @@ const HEADER_MAP: Record<string, keyof CensusEmployee> = {
   'social security number ssn': 'ssn', 'ssn social security number': 'ssn',
   // Name
   'last name': 'lastName', lastname: 'lastName', lname: 'lastName', ln: 'lastName', surname: 'lastName',
+  'name last': 'lastName',
   'legal lastname': 'lastName', 'legal last name': 'lastName',
   'first name': 'firstName', firstname: 'firstName', fname: 'firstName', fn: 'firstName',
+  'name first': 'firstName',
   'legal firstname': 'firstName', 'legal first name': 'firstName',
   'middle initial': 'mi', mi: 'mi', middle: 'mi',
   'name middle': 'mi', 'name middle initial': 'mi', 'name mi': 'mi', 'm.i.': 'mi',
@@ -420,10 +471,7 @@ export async function parseCensusFile(buffer: ArrayBuffer, filename: string): Pr
 }
 
 async function parseXLSX(buffer: ArrayBuffer): Promise<ParseResult> {
-  const wb = new XLSX.Workbook();
-  // exceljs types expect legacy Buffer — cast required for Node 22 compatibility
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await wb.xlsx.load(Buffer.from(new Uint8Array(buffer)) as any);
+  const wb = await loadWorkbook(buffer);
 
   // Pick the sheet with the most actual rows (handles files where data is on Sheet2, etc.)
   let ws: XLSX.Worksheet | undefined;
