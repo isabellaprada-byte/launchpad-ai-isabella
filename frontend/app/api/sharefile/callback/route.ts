@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { tokenRowFor } from '@/lib/sharefile-accounts';
 
 function getSupabase() {
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
@@ -15,8 +16,11 @@ function esc(s: string): string {
 }
 
 function html(title: string, body: string, clearCookie = false) {
-  const headers: Record<string, string> = { 'Content-Type': 'text/html' };
-  if (clearCookie) headers['Set-Cookie'] = 'sf_oauth_state=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax';
+  const headers = new Headers({ 'Content-Type': 'text/html' });
+  if (clearCookie) {
+    headers.append('Set-Cookie', 'sf_oauth_state=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax');
+    headers.append('Set-Cookie', 'sf_oauth_account=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax');
+  }
   return new Response(
     `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title></head><body style="font-family:sans-serif;padding:40px;text-align:center">${body}</body></html>`,
     { headers },
@@ -45,6 +49,9 @@ export async function GET(req: NextRequest) {
   }
 
   if (!code) return new Response('Missing code', { status: 400 });
+
+  const tokenRow = tokenRowFor(req.cookies.get('sf_oauth_account')?.value || null);
+  if (tokenRow === null) return new Response('Unknown account', { status: 400 });
 
   const clientId     = process.env.SHAREFILE_CLIENT_ID;
   const clientSecret = process.env.SHAREFILE_CLIENT_SECRET;
@@ -85,7 +92,7 @@ export async function GET(req: NextRequest) {
 
   const supabase = getSupabase();
   const { error: dbError } = await supabase.from('sharefile_tokens').upsert({
-    id:            1,
+    id:            tokenRow,
     access_token:  json.access_token,
     refresh_token: json.refresh_token,
     expires_at:    new Date(Date.now() + json.expires_in * 1000).toISOString(),
