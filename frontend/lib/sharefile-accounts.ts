@@ -11,3 +11,9 @@ export function tokenRowFor(account: string | null | undefined): number | null {
   if (!account) return DEFAULT_TOKEN_ROW;
   return Object.prototype.hasOwnProperty.call(ACCOUNT_ROWS, account) ? ACCOUNT_ROWS[account] : null;
 }
+
+// Folders that the read-only items API may expose, per account. Nothing outside
+// these folders can be listed or downloaded through /api/sharefile/items.
+export const ACCOUNT_FOLDER: Record<string, string> = {
+  laura: 'fo517eaf-4c45-48ea-87b9-b76592f5117e',
+};
