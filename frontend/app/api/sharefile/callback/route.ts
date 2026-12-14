@@ -27,7 +27,8 @@ function html(title: string, body: string, clearCookie = false) {
   );
 }
 
-const ALLOWED_APICP = ['sharefile.com', 'eu.sharefile.com'];
+// Exact-match allowlist (SSRF protection). ShareFile sends one of these as `apicp`.
+const ALLOWED_APICP = ['sharefile.com', 'sf-api.com', 'sharefile.eu', 'eu.sharefile.com'];
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
